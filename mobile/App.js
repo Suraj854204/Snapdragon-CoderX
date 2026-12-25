@@ -60,9 +60,11 @@ import {
 } from "react-native";
 
 // ---- CONFIG ---------------------------------------------------------------
-const SERVER_IP = "10.141.108.193";
+const SERVER_IP = process.env.EXPO_PUBLIC_SERVER_IP || "localhost";
 const SERVER_PORT = 8765;
-const WS_URL = `ws://${SERVER_IP}:${SERVER_PORT}`;
+const PAIRING_TOKEN = process.env.EXPO_PUBLIC_PAIRING_TOKEN || "";
+const SCHEME = process.env.EXPO_PUBLIC_USE_TLS === "1" ? "wss" : "ws";
+const WS_URL = `${SCHEME}://${SERVER_IP}:${SERVER_PORT}?token=${encodeURIComponent(PAIRING_TOKEN)}`;
 const CONNECTION_TIMEOUT_MS = 3000;
 
 const FALLBACK_FINDINGS = [

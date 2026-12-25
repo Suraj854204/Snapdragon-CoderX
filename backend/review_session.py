@@ -29,8 +29,9 @@ SCOPE (matches the rest of the pre-venue skeleton's honesty about limits):
   threads can both touch them.
 """
 
+import itertools
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 from response_parser import Finding
@@ -57,12 +58,15 @@ class FindingDecision:
     llm_verdict: str = ""  # "MAINTAINED" | "WITHDRAWN" | "PARTIALLY_VALID" | ""
 
 
+_ids = itertools.count(1)
+MAX_SESSIONS = 20
+
+
 class ReviewSession:
     def __init__(self):
         self._lock = threading.RLock()
         self._findings: Dict[str, ReviewedFinding] = {}
         self._decisions: Dict[str, FindingDecision] = {}
-        self._counter = 0
         self._commit_info: Optional[CommitInfo] = None
 
     def start_new_session(self, commit_info: Optional[CommitInfo] = None) -> None:
@@ -72,7 +76,6 @@ class ReviewSession:
         with self._lock:
             self._findings.clear()
             self._decisions.clear()
-            self._counter = 0
             self._commit_info = commit_info
             log.info(f"New review session started (commit={commit_info.short_id if commit_info else 'N/A'}).")
 
@@ -88,8 +91,7 @@ class ReviewSession:
         Returns the assigned id.
         """
         with self._lock:
-            self._counter += 1
-            finding_id = f"f{self._counter}"
+            finding_id = f"f{next(_ids)}"  # unique across all sessions
             finding.id = finding_id
             self._findings[finding_id] = ReviewedFinding(finding=finding, diff_text=diff_text)
             log.info(f"Registered finding {finding_id}: [{finding.severity}] {finding.file}:{finding.line}")
@@ -136,5 +138,54 @@ class ReviewSession:
             return bool(self._findings)
 
 
-# Single global session — see SCOPE note above.
-session = ReviewSession()
+class SessionRegistry:
+    """One ReviewSession per review, so a new review no longer wipes pending decisions.
+
+    Exposes the old single-session methods. "Current" is the review started by this
+    thread, falling back to the latest one.
+    """
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._sessions = [ReviewSession()]
+        self._local = threading.local()
+
+    def start_new_session(self, commit_info: Optional[CommitInfo] = None) -> None:
+        new = ReviewSession()
+        new.start_new_session(commit_info)
+        with self._lock:
+            self._sessions = (self._sessions + [new])[-MAX_SESSIONS:]
+        self._local.current = new
+
+    def current(self) -> ReviewSession:
+        return getattr(self._local, "current", None) or self._sessions[-1]
+
+    def owner(self, finding_id: str) -> Optional[ReviewSession]:
+        with self._lock:
+            return next((s for s in reversed(self._sessions) if finding_id in s._findings), None)
+
+    def add(self, finding: Finding, diff_text: str) -> str:
+        return self.current().add(finding, diff_text)
+
+    def record_decision(self, finding_id: str, decision: str, comment: str = "") -> Optional[str]:
+        owner = self.owner(finding_id)
+        return owner.record_decision(finding_id, decision, comment) if owner else f"Unknown finding_id: {finding_id}"
+
+    def get_decision(self, finding_id: str) -> Optional[FindingDecision]:
+        owner = self.owner(finding_id)
+        return owner.get_decision(finding_id) if owner else None
+
+    def get_commit_info(self) -> Optional[CommitInfo]:
+        return self.current().get_commit_info()
+
+    def has_findings(self) -> bool:
+        return self.current().has_findings()
+
+    def pending_ids(self) -> List[str]:
+        return self.current().pending_ids()
+
+    def all_decisions(self) -> List[FindingDecision]:
+        return self.current().all_decisions()
+
+
+session = SessionRegistry()

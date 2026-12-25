@@ -36,7 +36,7 @@ Returns the absolute path to the written PDF.
 import os
 from collections import defaultdict
 from datetime import datetime
-from typing import List, Optional
+from typing import List
 
 from fpdf import FPDF
 

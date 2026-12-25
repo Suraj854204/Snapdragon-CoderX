@@ -23,7 +23,7 @@ int main()
  
 {
  Employee e1;
-    e1.name = "Vatsal";
+    e1.name = "User";
     e1.setSalary(50000);
     cout << e1.name << " earns " << e1.getSalary() << endl;
 

@@ -31,8 +31,9 @@ from response_parser import parse_findings, Finding
 from ws_broadcaster import broadcast_findings
 from ws_broadcaster import _start_server_thread
 import review_session
+import pipeline_ext
 import review_cache
-from risk_router import classify, sort_by_priority, RiskTier, RoutingSummary
+from risk_router import classify, sort_by_priority, RoutingSummary
 from devlog import get_logger, stage
 
 log = get_logger(__name__)
@@ -78,6 +79,8 @@ def main():
         log.warning("No hunks found — nothing to review (empty diff, or no commits yet).")
         return
 
+    ctx = pipeline_ext.start(args.repo, commit_info.commit_id)
+    hunks = ctx.filter_hunks(hunks)
     all_findings = defaultdict(list)
     total_latency = 0.0
     npu_calls_made = 0
@@ -114,7 +117,7 @@ def main():
             )]
             elapsed = 0.0
         else:
-            cached = review_cache.lookup(hunk.diff_text)
+            cached = review_cache.lookup(hunk.diff_text + hunk.context)
             if cached is not None:
                 was_cache_hit = True
                 findings = cached
@@ -136,8 +139,10 @@ def main():
                     f.category = category
                     f.inference_path = inference_path
                     f.model = model_used
-                review_cache.store(hunk.diff_text, findings, commit_id=commit_info.short_id)
+                if findings or "NO_ISSUES_FOUND" in result.raw_output.upper():
+                    review_cache.store(hunk.diff_text + hunk.context, findings, commit_id=commit_info.short_id)
 
+        findings = ctx.enrich(hunk, findings)
         summary.record(decision, was_cache_hit=was_cache_hit)
 
         # Register each finding into the session BEFORE broadcasting — this
@@ -160,6 +165,7 @@ def main():
         )
     else:
         avg_latency = 0.0
+    ctx.export()
     routing_report = summary.render(commit_info.short_id, avg_npu_latency_seconds=avg_latency)
     log.info(routing_report)
     print(routing_report)

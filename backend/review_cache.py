@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from response_parser import Finding
+import metrics
 import prompt_builder
 from devlog import get_logger
 
@@ -105,7 +106,9 @@ def lookup(diff_text: str) -> Optional[List[Finding]]:
             (h, model_key),
         ).fetchone()
         if row is None:
+            metrics.inc("cache_misses_total")
             return None
+        metrics.inc("cache_hits_total")
         conn.execute(
             "UPDATE review_cache SET hit_count = hit_count + 1, last_hit_at = ? "
             "WHERE hunk_hash = ? AND model_key = ?",

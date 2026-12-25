@@ -2,7 +2,7 @@
 
 ### Private AI Code Review. Powered by Snapdragon.
 
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-yellow.svg)
 ![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)
 ![React Native](https://img.shields.io/badge/React%20Native-Expo-61DAFB.svg)
 ![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)
@@ -36,6 +36,37 @@ Built for the **Snapdragon® Multiverse Hackathon**
 - [Team](#team) · [References](#references) · [License](#license)
 
 ---
+
+## Modules
+
+| Module | How to use |
+|---|---|
+| Pairing auth | `python backend/auth.py` prints the token; put it in `mobile/.env` as `EXPO_PUBLIC_PAIRING_TOKEN` |
+| Static and secret scanner | Runs automatically on every reviewed hunk |
+| Repo policy | Add `.coderx.json`: `{"ignore_paths": ["docs/*"], "disabled_rules": [], "fail_on": "CRITICAL"}` |
+| History and false-positive memory | Stored in `~/.coderx/history.db`; no source code is saved |
+| SARIF and JSON export | Written to `.coderx/` in the reviewed repo |
+| PR comments | `python backend/pr_publisher.py owner/repo 12 --commit <id> --path <repo>` previews; add `--post` to send |
+| Quality gate | `python backend/gate.py --repo <repo> --staged` (exit code 1 blocks) |
+| Dashboard | `http://localhost:8000/dashboard?token=<token>` |
+| VS Code extension | Open `vscode-extension/` in VS Code, press F5, then open the reviewed repo |
+
+The scanner is pattern based: it catches common mistakes, not every vulnerability.
+Traffic on port 8765 is not encrypted, so use it only on a trusted network.
+
+## Advanced features
+
+| Feature | Entry point |
+|---|---|
+| Accuracy gate | `python backend/eval/run_eval.py --check` |
+| Verified auto-fix | `python backend/autofix.py --help` |
+| Team rules | `.coderx-rules.md` in the reviewed repo |
+| Job queue | `CODERX_QUEUE=1` |
+| Device tokens and audit | `python backend/access.py` |
+| TLS | `CODERX_TLS_CERT`, `CODERX_TLS_KEY`, `EXPO_PUBLIC_USE_TLS=1` |
+| Metrics | `GET /metrics` with an admin token |
+| Docker | `REPO=/path docker compose up --build` |
+| GitHub App | `CODERX_GITHUB_APP_ID`, `CODERX_GITHUB_PRIVATE_KEY_PATH`, `CODERX_WEBHOOK_SECRET`. Run it on a local clone of the same repository. Findings are sent to GitHub. |
 
 ## 1. Problem
 
@@ -395,8 +426,8 @@ export CODERX_BACKEND=ollama
    AI Hub.
 3. No extra env var needed — `qnn` is the default `CODERX_BACKEND`.
 
-Then point the mobile app at your machine: edit `mobile/App.js` and set
-`SERVER_IP` to your laptop's LAN IP (phone and laptop must be on the same
+Then point the mobile app at your machine: set
+`EXPO_PUBLIC_SERVER_IP` in `mobile/.env` to your laptop's LAN IP (phone and laptop must be on the same
 Wi-Fi).
 
 ## 16. Demo
@@ -459,7 +490,7 @@ coderx/
 ├── samples/     demo buggy files used for live-review testing
 ├── setup.sh     one-command install + hook install + start everything
 ├── README.md
-└── LICENSE      MIT
+└── LICENSE      Apache-2.0
 ```
 
 **Full environment variable reference**
@@ -477,6 +508,7 @@ coderx/
 | `CODERX_LOG_DIR` | Where `coderx.log` is written | `./logs` |
 | `GITHUB_TOKEN` | Avoids GitHub's 60 req/hr unauthenticated rate limit | unset |
 | `CODERX_WEBHOOK_SECRET` | GitHub webhook HMAC secret — verifies `X-Hub-Signature-256`. **Unset = verification skipped (logged loudly)** | unset |
+| `CODERX_AUTO_REPORT` | `1` = webhook auto-approves all findings and writes the report | `0` |
 | `CODERX_FAST_PATH` | `1` = skip NPU for structurally-trivial hunks | `1` |
 | `CODERX_TRIVIAL_MAX_LINES` | Size-cap safeguard before a trivial hunk is skipped | `25` |
 | `CODERX_DEBUG_DUMP` | `1` = write full diff + raw LLM output to disk for debugging | `0` |
@@ -522,6 +554,12 @@ python tests/test_pipeline.py -v
 - Message backlog/replay for mobile clients that connect mid-review
 - Adversarial testing against malicious/malformed diffs
 
+## Team
+
+Maintained by **Suraj Kumar Singh** ([@Suraj854204](https://github.com/Suraj854204)).
+
+CoderX was built as a team project for the Snapdragon Multiverse Hackathon.
+
 ## References
 
 - [Qualcomm AI Hub](https://aihub.qualcomm.com/) — model benchmarking and
@@ -536,4 +574,4 @@ python tests/test_pipeline.py -v
 
 ## License
 
-Apache-2.0 license — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).

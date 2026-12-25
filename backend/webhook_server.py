@@ -27,7 +27,7 @@ Shelling out to it as a subprocess means fighting that blocking call and
 losing easy access to results. Importing diff_extractor / prompt_builder /
 llm_client / response_parser / ws_broadcaster / review_session directly
 (same as run_review.py does) gives the same pipeline without either
-problem, and requires zero changes to Hardik's or Vatsal's modules.
+problem, and requires zero changes to the other modules.
 
 RUN STANDALONE:
     cd backend
@@ -53,14 +53,16 @@ unauthenticated rate limit):
 import hashlib
 import hmac
 import os
+import re
+import threading
 import time
-import traceback
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
 
 import requests
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from diff_extractor import get_last_commit_diff, get_diff, split_into_hunks, get_commit_info, CommitInfo
@@ -69,13 +71,23 @@ import llm_client
 from response_parser import parse_findings
 from ws_broadcaster import broadcast_findings  # importing this also starts the WS server eagerly (see ws_broadcaster.py)
 import review_session
+import pipeline_ext
 import review_cache
+import auth
+import dashboard
+import github_app
+import job_queue
 from risk_router import classify, sort_by_priority, RoutingSummary
 from devlog import get_logger, stage
 
 log = get_logger(__name__)
 
 app = FastAPI(title="CoderX Webhook Listener")
+app.include_router(dashboard.router)
+
+# review_session is a single global, so only one review may run at a time.
+_pipeline_lock = threading.Lock()
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 GITHUB_API_BASE = "https://api.github.com"
 
@@ -163,6 +175,9 @@ def _fetch_pr_diff_from_github(payload: dict) -> Optional[str]:
 
     if not repo_full_name or not pr_number:
         return None
+    if not _REPO_NAME_RE.match(str(repo_full_name)) or not isinstance(pr_number, int):
+        log.warning("Rejected malformed repository name or PR number in webhook payload.")
+        return None
 
     url = f"{GITHUB_API_BASE}/repos/{repo_full_name}/pulls/{pr_number}"
     headers = {"Accept": "application/vnd.github.v3.diff"}
@@ -184,6 +199,7 @@ def run_pipeline_for_repo(
     repo_path: str = ".",
     staged: bool = False,
     prefetched_diff: Optional[str] = None,
+    ref: str = "HEAD",
 ) -> dict:
     """
     Same core loop as run_review.py's main(), pulled out as a reusable
@@ -209,8 +225,9 @@ def run_pipeline_for_repo(
     """
     if prefetched_diff is not None:
         raw_diff = prefetched_diff
+        pr_id = "PR-" + hashlib.sha256(prefetched_diff.encode()).hexdigest()[:7]
         commit_info = CommitInfo(
-            commit_id="PR", short_id="PR",
+            commit_id=pr_id, short_id=pr_id,
             author_name="(GitHub PR)", author_email="",
             message="Reviewing a fetched GitHub PR diff (not a single local commit)",
             timestamp=datetime.now(timezone.utc).isoformat(),
@@ -219,8 +236,8 @@ def run_pipeline_for_repo(
         raw_diff = get_diff(repo_path, staged=True)
         commit_info = get_commit_info(repo_path, staged=True)
     else:
-        raw_diff = get_last_commit_diff(repo_path)
-        commit_info = get_commit_info(repo_path, staged=False)
+        raw_diff = get_last_commit_diff(repo_path, ref)
+        commit_info = get_commit_info(repo_path, staged=False, ref=ref)
 
     log.info(f"[webhook_server] Extracted diff ({len(raw_diff)} chars) from: {repo_path}")
 
@@ -233,6 +250,8 @@ def run_pipeline_for_repo(
         log.warning("No hunks found — nothing to review")
         return {"hunks_reviewed": 0, "findings_total": 0, "commit": commit_info.short_id}
 
+    ctx = pipeline_ext.start(repo_path, commit_info.commit_id)
+    hunks = ctx.filter_hunks(hunks)
     all_findings = defaultdict(list)
     total_latency = 0.0
     npu_calls_made = 0
@@ -278,7 +297,7 @@ def run_pipeline_for_repo(
                 model="",
             )]
         else:
-            cached = review_cache.lookup(hunk.diff_text)
+            cached = review_cache.lookup(hunk.diff_text + hunk.context)
             if cached is not None:
                 was_cache_hit = True
                 findings = cached
@@ -298,7 +317,8 @@ def run_pipeline_for_repo(
                     f.category = category
                     f.inference_path = inference_path
                     f.model = model_used
-                review_cache.store(hunk.diff_text, findings, commit_id=commit_info.short_id)
+                if findings or "NO_ISSUES_FOUND" in result.raw_output.upper():
+                    review_cache.store(hunk.diff_text + hunk.context, findings, commit_id=commit_info.short_id)
 
                 if debug_dump_enabled:
                     _debug_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "geniex_response_debug")
@@ -316,6 +336,7 @@ def run_pipeline_for_repo(
                 if len(result.raw_output) > 0 and len(findings) == 0:
                     log.warning(f"LLM returned {len(result.raw_output)} chars but parser found 0 findings.")
 
+        findings = ctx.enrich(hunk, findings)
         summary.record(decision, was_cache_hit=was_cache_hit)
 
         # Assign each finding a stable id + retain its diff server-side
@@ -333,15 +354,17 @@ def run_pipeline_for_repo(
 
     findings_total = sum(len(v) for v in all_findings.values())
     avg_latency = (total_latency / npu_calls_made) if npu_calls_made else 0.0
+    ctx.export()
     routing_report = summary.render(commit_info.short_id, avg_npu_latency_seconds=avg_latency)
     log.info(routing_report)
 
     # --- Auto-report mode: generate report immediately without mobile ---
-    # When CODERX_AUTO_REPORT is enabled (default: "1"), skip the mobile
+    # When CODERX_AUTO_REPORT is enabled (default: "0"), skip the mobile
     # approval step and auto-approve all findings, then generate the report.
     # This makes the pipeline fully self-contained for testing/demo without
     # a mobile client connected.
-    auto_report = os.environ.get("CODERX_AUTO_REPORT", "1") == "1"
+    # never auto-approve a PR: inline comments must follow a human decision
+    auto_report = os.environ.get("CODERX_AUTO_REPORT", "0") == "1" and prefetched_diff is None
     report_path = None
 
     if auto_report and findings_total > 0:
@@ -405,6 +428,45 @@ def _looks_like_pull_request_payload(payload: dict) -> bool:
     return isinstance(payload, dict) and "pull_request" in payload
 
 
+_jobs = None
+
+
+def _process_job(job: dict) -> dict:
+    if "github" in job:
+        def run(diff):
+            with _pipeline_lock:
+                return run_pipeline_for_repo(prefetched_diff=diff)
+
+        return github_app.review_pr(job["github"], run)
+    diff = _fetch_pr_diff_from_github(job["payload"])
+    with _pipeline_lock:
+        return run_pipeline_for_repo(prefetched_diff=diff, ref=job["ref"])
+
+
+def _queue() -> job_queue.JobQueue:
+    global _jobs
+    if _jobs is None:
+        _jobs = job_queue.JobQueue()
+        _jobs.start(_process_job)
+    return _jobs
+
+
+@app.on_event("startup")
+def _resume_jobs():
+    if os.environ.get("CODERX_QUEUE") == "1" or github_app.enabled():
+        _queue()
+
+
+@app.get("/jobs/{job_id}")
+def job_status(job_id: int, x_coderx_token: str = Header("")):
+    if not auth.check_token(x_coderx_token):
+        raise HTTPException(401, "Invalid or missing token")
+    job = _queue().get(job_id)
+    if job is None:
+        raise HTTPException(404, "Unknown job")
+    return job
+
+
 @app.get("/health")
 async def health():
     """Quick sanity check — hit this first to confirm the server is up."""
@@ -456,7 +518,9 @@ async def webhook(request: Request, x_github_event: Optional[str] = Header(defau
     # GitHub sets this header on every webhook delivery. Mock/manual test
     # calls may not set it, so we don't hard-fail if it's missing — we
     # just prefer it as the primary signal when present.
-    event_type = (x_github_event or payload.get("event_type") or "").lower()
+    if not isinstance(payload, dict):
+        payload = {}
+    event_type = str(x_github_event or payload.get("event_type") or "").lower()
 
     if event_type and event_type != "pull_request":
         return JSONResponse(
@@ -490,12 +554,31 @@ async def webhook(request: Request, x_github_event: Optional[str] = Header(defau
 
     log.info(f"Received pull_request event (PR #{pr_number}{f' on {repo_full_name}' if repo_full_name else ''}). Resolving diff source...")
 
-    pr_diff = _fetch_pr_diff_from_github(payload)
+    if github_app.enabled():
+        if not WEBHOOK_SECRET:
+            raise HTTPException(500, "GitHub App mode requires CODERX_WEBHOOK_SECRET")
+        if repository:
+            info = github_app.parse_event(payload)
+            if info is None:
+                return {"status": "ignored", "reason": "not a reviewable pull request"}
+            job_id = _queue().add({"github": info})
+            return JSONResponse(status_code=202, content={"status": "queued", "job_id": job_id})
+
+    if os.environ.get("CODERX_QUEUE") == "1":
+        head = get_commit_info(".").commit_id
+        job_id = _queue().add({"payload": payload, "ref": head})
+        return JSONResponse(status_code=202, content={"status": "queued", "job_id": job_id})
+
+    pr_diff = await run_in_threadpool(_fetch_pr_diff_from_github, payload)
     diff_source = "github_api" if pr_diff is not None else "local_last_commit"
     log.info(f"Diff source: {diff_source}. Running review...")
 
     try:
-        summary = run_pipeline_for_repo(prefetched_diff=pr_diff)
+        def _run():
+            with _pipeline_lock:
+                return run_pipeline_for_repo(prefetched_diff=pr_diff)
+
+        summary = await run_in_threadpool(_run)
     except Exception as e:
         log.error(f"Pipeline failed: {e}", exc_info=True)
         return JSONResponse(

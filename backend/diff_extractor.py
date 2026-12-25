@@ -62,6 +62,7 @@ class Hunk:
     file_path: str
     start_line: int
     diff_text: str
+    context: str = ""  # related code from other files (see code_context.py)
 
 
 @dataclass
@@ -82,7 +83,7 @@ class CommitInfo:
     timestamp: str        # ISO 8601, or current time for staged changes
 
 
-def get_commit_info(repo_path: str = ".", staged: bool = False) -> CommitInfo:
+def get_commit_info(repo_path: str = ".", staged: bool = False, ref: str = "HEAD") -> CommitInfo:
     """
     Fetches metadata for the commit being reviewed. Mirrors the staged/
     unstaged distinction already used by get_diff()/get_last_commit_diff():
@@ -104,8 +105,8 @@ def get_commit_info(repo_path: str = ".", staged: bool = False) -> CommitInfo:
 
     # \x1f (unit separator) as the field delimiter avoids collisions with
     # anything that could plausibly appear in a commit message/author name.
-    cmd = ["git", "-C", repo_path, "log", "-1", "--format=%H\x1f%an\x1f%ae\x1f%s\x1f%aI", "HEAD"]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    cmd = ["git", "-C", repo_path, "log", "-1", "--format=%H\x1f%an\x1f%ae\x1f%s\x1f%aI", ref]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RuntimeError(f"git log failed while fetching commit info: {result.stderr}")
 
@@ -136,23 +137,23 @@ def get_diff(repo_path: str = ".", staged: bool = True) -> str:
         cmd.append("--cached")
     cmd.append("--function-context")
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RuntimeError(f"git diff failed: {result.stderr}")
     return result.stdout
 
 
-def get_last_commit_diff(repo_path: str = ".") -> str:
+def get_last_commit_diff(repo_path: str = ".", ref: str = "HEAD") -> str:
     """
     For the post-commit hook use case: diff of the most recent commit
     against its parent, with function context.
     """
-    cmd = ["git", "-C", repo_path, "diff", "HEAD~1", "HEAD", "--function-context"]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    cmd = ["git", "-C", repo_path, "diff", f"{ref}~1", ref, "--function-context"]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         # Likely the very first commit (no HEAD~1) — fall back to full diff of that commit
-        cmd = ["git", "-C", repo_path, "show", "HEAD", "--function-context"]
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        cmd = ["git", "-C", repo_path, "show", ref, "--function-context"]
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise RuntimeError(f"git diff/show failed: {result.stderr}")
     return result.stdout
@@ -198,6 +199,12 @@ def split_into_hunks(raw_diff: str) -> List[Hunk]:
             )
 
     for line in raw_diff.splitlines():
+        if line.startswith("diff --git "):
+            flush()
+            current_file = None
+            current_hunk_lines = []
+            continue
+
         file_match = file_header_re.match(line)
         if file_match:
             flush()

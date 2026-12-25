@@ -162,7 +162,7 @@ def main():
 
     if not args.keep:
         shutil.rmtree(repo, ignore_errors=True)
-        print(f"\n(scratch repo cleaned up; pass --keep to retain it)")
+        print("\n(scratch repo cleaned up; pass --keep to retain it)")
     else:
         print(f"\nScratch repo retained at: {repo}")
 

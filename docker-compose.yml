@@ -1,0 +1,20 @@
+# REPO=/path/to/repo docker compose up --build
+# then:  docker compose exec ollama ollama pull qwen3:4b-instruct
+services:
+  coderx:
+    build: .
+    ports: ["127.0.0.1:8000:8000", "8765:8765"]
+    environment:
+      CODERX_OLLAMA_URL: http://ollama:11434/api/generate
+      CODERX_QUEUE: "1"
+      CODERX_WEBHOOK_SECRET: ${CODERX_WEBHOOK_SECRET:-}
+    volumes:
+      - ${REPO:?set REPO to the repository to review}:/repo
+      - data:/data
+    depends_on: [ollama]
+  ollama:
+    image: ollama/ollama
+    volumes: ["models:/root/.ollama"]
+volumes:
+  data:
+  models:

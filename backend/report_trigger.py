@@ -22,6 +22,7 @@ import asyncio
 import json
 from typing import Dict, List
 
+import github_app
 import review_session
 from devlog import get_logger
 from llm_client import review_hunk
@@ -79,7 +80,12 @@ async def handle_request_verdicts(finding_ids: List[str], websocket) -> None:
             prompt = build_reiteration_prompt(d.reviewed_finding, d.dev_comment)
             log.info(f"Reiterating finding {finding_id} "
                      f"({d.reviewed_finding.finding.file}:{d.reviewed_finding.finding.line})...")
-            result = await loop.run_in_executor(None, review_hunk, prompt)
+            try:
+                result = await loop.run_in_executor(None, review_hunk, prompt)
+            except Exception as e:  # noqa: BLE001
+                log.error(f"Reiteration failed for {finding_id}: {e}")
+                await websocket.send(json.dumps({"type": "report_error", "message": f"AI re-check failed: {e}"}))
+                return
             reiteration = parse_reiteration(result.raw_output)
             d.llm_verdict = reiteration.verdict
             d.llm_reiteration = reiteration.text
@@ -94,18 +100,19 @@ async def handle_request_verdicts(finding_ids: List[str], websocket) -> None:
         }))
 
 
-async def handle_generate_report_request() -> Dict:
-    if not review_session.session.has_findings():
+async def handle_generate_report_request(target=None) -> Dict:
+    target = target or review_session.session.current()
+    if not target.has_findings():
         return {"type": "report_error", "message": "No findings to report — has a review run yet?"}
 
-    pending = review_session.session.pending_ids()
+    pending = target.pending_ids()
     if pending:
         return {
             "type": "report_error",
             "message": f"{len(pending)} finding(s) still undecided: {', '.join(pending)}",
         }
 
-    decisions = review_session.session.all_decisions()
+    decisions = target.all_decisions()
     log.info(f"report trigger decisions{decisions}")
     loop = asyncio.get_event_loop()
 
@@ -119,7 +126,11 @@ async def handle_generate_report_request() -> Dict:
 
         # review_hunk() is a blocking call (requests.post under the hood) —
         # offload it so the event loop can keep serving other WS traffic.
-        result = await loop.run_in_executor(None, review_hunk, prompt)
+        try:
+            result = await loop.run_in_executor(None, review_hunk, prompt)
+        except Exception as e:  # noqa: BLE001
+            log.error(f"Reiteration failed: {e}")
+            return {"type": "report_error", "message": f"AI re-check failed: {e}"}
         reiteration = parse_reiteration(result.raw_output)
 
         d.llm_verdict = reiteration.verdict
@@ -127,12 +138,15 @@ async def handle_generate_report_request() -> Dict:
         log.info(f"    -> {reiteration.verdict}: {reiteration.text}")
 
     try:
-        commit_info = review_session.session.get_commit_info()
+        commit_info = target.get_commit_info()
         output_path = (
             f"coderx_report_{commit_info.short_id}.txt" if commit_info else "coderx_report.txt"
         )
         report_path = generate_report(decisions, commit_info=commit_info, output_path=output_path)
     except Exception as e:  # noqa: BLE001 — surface any report-generation failure back to mobile
         return {"type": "report_error", "message": f"Report generation failed: {e}"}
+
+    if github_app.enabled() and commit_info:
+        await loop.run_in_executor(None, github_app.post_approved, commit_info.short_id, decisions)
 
     return {"type": "report_ready", "path": report_path}

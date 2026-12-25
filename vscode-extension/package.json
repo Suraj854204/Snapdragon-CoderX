@@ -1,0 +1,10 @@
+{
+  "name": "coderx-vscode",
+  "displayName": "CoderX Findings",
+  "version": "0.1.0",
+  "publisher": "coderx",
+  "engines": { "vscode": "^1.85.0" },
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:.coderx/findings.json"],
+  "contributes": {}
+}

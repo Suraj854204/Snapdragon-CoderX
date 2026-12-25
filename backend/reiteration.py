@@ -12,6 +12,7 @@ Mirrors prompt_builder.py / response_parser.py's pattern (fixed-format
 instruction + tolerant parsing) rather than inventing a new style.
 """
 
+import prompt_guard
 import re
 from dataclasses import dataclass
 
@@ -62,7 +63,7 @@ def build_reiteration_prompt(reviewed_finding: ReviewedFinding, dev_comment: str
     f = reviewed_finding.finding
     return REITERATION_PROMPT_TEMPLATE.format(
         file_path=f.file,
-        diff=reviewed_finding.diff_text,
+        diff=prompt_guard.neutralize(reviewed_finding.diff_text),
         severity=f.severity,
         line=f.line,
         description=f.description,

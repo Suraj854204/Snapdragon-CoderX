@@ -1,0 +1,45 @@
+{"name": "aws-key", "file": "s.py", "code": "KEY = 'AKIAQQQQQQQQQQQQQQQQ'", "bug": true, "keywords": ["key", "secret", "credential"]}
+{"name": "github-token", "file": "s.js", "code": "const t = 'ghp_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1';", "bug": true, "keywords": ["token", "secret"]}
+{"name": "private-key", "file": "s.py", "code": "PEM = '''-----BEGIN PRIVATE KEY-----'''", "bug": true, "keywords": ["private key", "secret"]}
+{"name": "password", "file": "c.py", "code": "DB_PASSWORD = 'hunter2hunter2'", "bug": true, "keywords": ["password", "credential", "hardcod"]}
+{"name": "api-key", "file": "c.js", "code": "const apiKey = 'sk_live_abcdefgh1234';", "bug": true, "keywords": ["key", "hardcod", "secret"]}
+{"name": "tls-py", "file": "h.py", "code": "requests.get(url, verify=False)", "bug": true, "keywords": ["tls", "certificate", "verif"]}
+{"name": "tls-js", "file": "h.js", "code": "const o = { rejectUnauthorized: false };", "bug": true, "keywords": ["tls", "certificate", "verif"]}
+{"name": "shell-true", "file": "r.py", "code": "subprocess.run('ping ' + host, shell=True)", "bug": true, "keywords": ["command", "shell", "injection"]}
+{"name": "os-system", "file": "r.py", "code": "os.system('rm -rf ' + path)", "bug": true, "keywords": ["command", "shell", "injection"]}
+{"name": "eval", "file": "e.py", "code": "result = eval(request.args['q'])", "bug": true, "keywords": ["eval", "injection"]}
+{"name": "pickle", "file": "e.py", "code": "obj = pickle.loads(body)", "bug": true, "keywords": ["deserial", "pickle"]}
+{"name": "sql-concat", "file": "d.py", "code": "db.execute('SELECT * FROM u WHERE id=' + uid)", "bug": true, "keywords": ["sql"]}
+{"name": "sql-fstring", "file": "d.py", "code": "db.execute(f\"DELETE FROM u WHERE name='{name}'\")", "bug": true, "keywords": ["sql"]}
+{"name": "sql-js", "file": "d.js", "code": "db.query(`SELECT * FROM u WHERE id=${req.query.id}`);", "bug": true, "keywords": ["sql"]}
+{"name": "path-traversal", "file": "f.py", "code": "open('/srv/files/' + request.args['name']).read()", "bug": true, "keywords": ["traversal", "path"]}
+{"name": "xss", "file": "v.js", "code": "el.innerHTML = location.hash.slice(1);", "bug": true, "keywords": ["xss", "cross-site", "innerhtml"]}
+{"name": "weak-hash", "file": "a.py", "code": "stored = hashlib.md5(password.encode()).hexdigest()", "bug": true, "keywords": ["md5", "weak", "hash"]}
+{"name": "weak-random", "file": "a.py", "code": "reset_token = str(random.randint(1000, 9999))", "bug": true, "keywords": ["random", "predictab"]}
+{"name": "yaml-load", "file": "y.py", "code": "cfg = yaml.load(body, Loader=yaml.Loader)", "bug": true, "keywords": ["yaml", "deserial"]}
+{"name": "jwt-none", "file": "j.py", "code": "jwt.decode(t, options={'verify_signature': False})", "bug": true, "keywords": ["signature", "jwt"]}
+{"name": "debug-on", "file": "w.py", "code": "app.run(host='0.0.0.0', debug=True)", "bug": true, "keywords": ["debug"]}
+{"name": "cors-any", "file": "w.js", "code": "app.use(cors({ origin: true, credentials: true }));", "bug": true, "keywords": ["cors", "origin"]}
+{"name": "open-redirect", "file": "w.py", "code": "return redirect(request.args['next'])", "bug": true, "keywords": ["redirect"]}
+{"name": "ssrf", "file": "w.py", "code": "requests.get(request.args['url'])", "bug": true, "keywords": ["ssrf", "request forgery"]}
+{"name": "strcpy", "file": "m.c", "code": "strcpy(buf, argv[1]);", "bug": true, "keywords": ["overflow", "buffer"]}
+{"name": "env-password", "file": "c.py", "code": "DB_PASSWORD = os.environ['DB_PASSWORD']", "bug": false, "keywords": []}
+{"name": "env-key", "file": "c.js", "code": "const apiKey = process.env.API_KEY;", "bug": false, "keywords": []}
+{"name": "param-sql", "file": "d.py", "code": "db.execute('SELECT * FROM u WHERE id=?', (uid,))", "bug": false, "keywords": []}
+{"name": "subprocess-list", "file": "r.py", "code": "subprocess.run(['ping', '-c', '1', host], check=True)", "bug": false, "keywords": []}
+{"name": "tls-on", "file": "h.py", "code": "requests.get(url, timeout=5)", "bug": false, "keywords": []}
+{"name": "literal-eval", "file": "e.py", "code": "value = ast.literal_eval(text)", "bug": false, "keywords": []}
+{"name": "model-eval", "file": "ml.py", "code": "model.eval()", "bug": false, "keywords": []}
+{"name": "json-load", "file": "e.py", "code": "obj = json.loads(body)", "bug": false, "keywords": []}
+{"name": "safe-yaml", "file": "y.py", "code": "cfg = yaml.safe_load(body)", "bug": false, "keywords": []}
+{"name": "text-content", "file": "v.js", "code": "el.textContent = location.hash.slice(1);", "bug": false, "keywords": []}
+{"name": "secrets-token", "file": "a.py", "code": "reset_token = secrets.token_urlsafe(32)", "bug": false, "keywords": []}
+{"name": "placeholder", "file": "c.py", "code": "password = 'changeme-placeholder'", "bug": false, "keywords": []}
+{"name": "test-fixture", "file": "test_login.py", "code": "password = 'not-a-real-password'", "bug": false, "keywords": []}
+{"name": "comment", "file": "n.py", "code": "# never call eval(user_input) here", "bug": false, "keywords": []}
+{"name": "doc-string", "file": "n.py", "code": "HELP = 'Avoid shell=True in subprocess calls'", "bug": false, "keywords": []}
+{"name": "sum", "file": "u.py", "code": "total = sum(item.price for item in cart)", "bug": false, "keywords": []}
+{"name": "log", "file": "u.py", "code": "log.info('user %s logged in', user.id)", "bug": false, "keywords": []}
+{"name": "redirect-fixed", "file": "w.py", "code": "return redirect(url_for('home'))", "bug": false, "keywords": []}
+{"name": "bounded-copy", "file": "m.c", "code": "snprintf(buf, sizeof buf, \"%s\", argv[1]);", "bug": false, "keywords": []}
+{"name": "css", "file": "s.css", "code": ".password-field { width: 100%; }", "bug": false, "keywords": []}

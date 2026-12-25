@@ -1,0 +1,7 @@
+.venv
+**/__pycache__
+backend/logs
+backend/*.db
+**/.env
+mobile
+**/*.pem

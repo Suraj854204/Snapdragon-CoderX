@@ -27,6 +27,10 @@ import socket
 import threading
 from typing import List
 from response_parser import Finding
+import access
+import auth
+import os
+import ssl
 import review_session
 from devlog import get_logger
 
@@ -39,6 +43,17 @@ SERVER_START_TIMEOUT_SECONDS = 5
 _loop = None
 _server_started = threading.Event()
 _connected_clients = set()
+_client_tokens = {}  # websocket -> token, re-checked so revocation applies at once
+_last_finding = {}   # websocket -> last finding it decided, to pick the report session
+
+
+def _ssl_context():
+    cert, key = os.environ.get("CODERX_TLS_CERT"), os.environ.get("CODERX_TLS_KEY")
+    if not (cert and key):
+        return None
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    return context
 _server_thread_lock = threading.Lock()
 _server_thread_launched = False
 
@@ -67,7 +82,7 @@ class PortInUseError(RuntimeError):
 
 
 def _start_server_thread():
-    global _loop, _server_thread_launched
+    global _server_thread_launched
 
     with _server_thread_lock:
         if _server_thread_launched:
@@ -102,6 +117,16 @@ def _start_server_thread():
         _server_thread_launched = True
 
     async def handler(websocket):
+        request = getattr(websocket, "request", None)
+        path = request.path if request else getattr(websocket, "path", "")
+        token = auth.token_from_path(path)
+        identity = access.identify(token)
+        if not identity:
+            log.warning(f"Rejected unpaired client: {websocket.remote_address}")
+            await websocket.close(4401, "invalid pairing token")
+            return
+        _client_tokens[websocket] = token
+        access.audit(identity[0], "connected")
         _connected_clients.add(websocket)
         log.info(f"Mobile client connected: {websocket.remote_address}")
         try:
@@ -109,12 +134,14 @@ def _start_server_thread():
                 await _handle_incoming_message(raw_message, websocket)
         finally:
             _connected_clients.discard(websocket)
+            _client_tokens.pop(websocket, None)
+            _last_finding.pop(websocket, None)
             log.info("Mobile client disconnected.")
 
     async def serve_forever():
         import websockets
         try:
-            async with websockets.serve(handler, HOST, PORT):
+            async with websockets.serve(handler, HOST, PORT, ssl=_ssl_context()):
                 log.info(f"WebSocket server listening on ws://{HOST}:{PORT}")
                 _server_started.set()
                 await asyncio.Future()  # run until process exits
@@ -152,7 +179,17 @@ async def _handle_incoming_message(raw_message: str, websocket) -> None:
         log.warning(f"Ignoring non-JSON message: {raw_message!r:.200}")
         return
 
+    if not isinstance(data, dict):
+        log.warning("Ignoring JSON message that is not an object")
+        return
+
     msg_type = data.get("type")
+
+    identity = access.identify(_client_tokens.get(websocket, ""))
+    if not identity or identity[1] == "viewer":
+        await websocket.send(json.dumps({"type": "decision_error", "message": "This device is not allowed to make changes"}))
+        return
+    access.audit(identity[0], str(msg_type), str(data.get("finding_id", "")))
 
     if msg_type == "finding_decision":
         error = review_session.session.record_decision(
@@ -165,6 +202,7 @@ async def _handle_incoming_message(raw_message: str, websocket) -> None:
             log.warning(f"   full raw message was: {data}")
             await websocket.send(json.dumps({"type": "decision_error", "message": error}))
         else:
+            _last_finding[websocket] = data.get("finding_id")
             log.info(f"Recorded decision for {data.get('finding_id')}: {data.get('decision')}")
 
     elif msg_type == "request_verdicts":
@@ -182,7 +220,8 @@ async def _handle_incoming_message(raw_message: str, websocket) -> None:
         # (report_trigger imports llm_client/report_generator, which is fine
         # to do lazily here regardless).
         from report_trigger import handle_generate_report_request
-        result = await handle_generate_report_request()
+        target = review_session.session.owner(_last_finding.get(websocket, ""))
+        result = await handle_generate_report_request(target)
         await websocket.send(json.dumps(result))
         if result.get("type") == "report_ready":
             log.info(f"Report ready: {result.get('path')}")
@@ -235,6 +274,10 @@ def broadcast_findings(findings: List[Finding], file_path: str) -> None:
         ],
     }
     message = json.dumps(payload)
+
+    for client, token in list(_client_tokens.items()):
+        if not access.identify(token):
+            _connected_clients.discard(client)
 
     if not _connected_clients:
         log.warning(f"No mobile client connected — message NOT delivered: {message}")

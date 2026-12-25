@@ -38,6 +38,7 @@ report_trigger.py needed zero changes to call this.
 """
 
 import os
+import pipeline_ext
 from collections import defaultdict
 from datetime import datetime
 from typing import List, Optional
@@ -214,6 +215,7 @@ def generate_report(
     existing call sites (report_trigger.py passes "coderx_report_{short_id}.txt")
     keep working unmodified — a .pdf, .txt, AND .json get written next to it.
     """
+    pipeline_ext.save_decisions(decisions)
     base, _ext = os.path.splitext(output_path)
     model_name, device_name = _current_model_device_labels()
     log.info(f"Generating report for {len(decisions)} finding(s) — model={model_name}, device={device_name}")

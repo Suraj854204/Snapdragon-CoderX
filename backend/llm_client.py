@@ -100,6 +100,7 @@ from dataclasses import dataclass
 
 
 
+import metrics
 from devlog import get_logger
 
 
@@ -108,7 +109,7 @@ log = get_logger(__name__)
 
 
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
+OLLAMA_URL = os.environ.get("CODERX_OLLAMA_URL", "http://localhost:11434/api/generate")
 
 # Override with: set CODERX_MODEL=<ollama tag>
 
@@ -246,7 +247,7 @@ DEFAULT_TIMEOUT = int(os.environ.get("CODERX_TIMEOUT", "420"))
 
 
 
-def review_hunk(prompt: str, model: str = MODEL_NAME, timeout: int = DEFAULT_TIMEOUT) -> LLMResult:
+def _dispatch(prompt: str, model: str = MODEL_NAME, timeout: int = DEFAULT_TIMEOUT) -> LLMResult:
 
     """
 
@@ -292,6 +293,19 @@ def review_hunk(prompt: str, model: str = MODEL_NAME, timeout: int = DEFAULT_TIM
 
 
 
+
+
+def review_hunk(prompt: str, model: str = MODEL_NAME, timeout: int = DEFAULT_TIMEOUT) -> LLMResult:
+    """Public entry point: dispatches to the backend and records metrics."""
+    start = time.time()
+    try:
+        return _dispatch(prompt, model, timeout)
+    except Exception:
+        metrics.inc("llm_errors_total")
+        raise
+    finally:
+        metrics.inc("llm_calls_total")
+        metrics.inc("llm_seconds_sum", time.time() - start)
 
 
 WATCHDOG_WARN_INTERVAL_SECONDS = 15  # how often to log "still waiting" while blocked on the LLM

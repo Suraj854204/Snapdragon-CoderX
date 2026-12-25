@@ -3,7 +3,7 @@ devlog.py
 
 Centralized logging for the CoderX backend + hooks-invoked components
 (Section 20 — "good logs to debug where the pipeline is breaking or
-stuck"). Frontend (mobile) error handling is Vatsal's own concern and out
+stuck"). Frontend (mobile) error handling is handled in the mobile app and out
 of scope here.
 
 WHY A SHARED MODULE INSTEAD OF AD HOC print():

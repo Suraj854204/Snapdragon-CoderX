@@ -150,7 +150,7 @@ class RoutingSummary:
             )
         elif avoided:
             lines.append(
-                f"  Est. latency saved:    not shown (no NPU call happened this run to "
+                "  Est. latency saved:    not shown (no NPU call happened this run to "
                 f"measure a real average against \u2014 avoiding a guessed number)"
             )
         return "\n".join(lines) + "\n"
